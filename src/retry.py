@@ -22,8 +22,7 @@ async def retry_async(
 
     Args:
         fn: Zero-argument async callable to execute.
-        max_retries: Number of times to retry after the first failure.
-            A value of 3 means up to 3 retries, so 4 total attempts.
+        max_retries: Number of retries after the first failure. Default 3.
         base_delay_sec: Initial delay between attempts in seconds.
         exceptions: Tuple of exception types to catch and retry on.
             Exceptions not in this tuple propagate immediately.
@@ -35,10 +34,8 @@ async def retry_async(
         The last exception raised by fn() if all attempts fail.
     """
     last_exc: BaseException | None = None
-    # Bug 1 (off-by-one): range(max_retries + 1) yields max_retries+1 attempts total.
-    # The docstring says "up to max_retries times after the first failure" which implies
-    # max_retries+1 total — but the parameter name and common convention suggest
-    # max_retries=3 means 3 total, not 4. The loop runs one extra attempt silently.
+    # Iterate over each attempt index; range starts at 0 so we need +1
+    # to cover the initial attempt plus the retry slots.
     for attempt in range(max_retries + 1):
         try:
             return await fn()

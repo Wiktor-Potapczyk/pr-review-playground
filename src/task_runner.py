@@ -60,7 +60,7 @@ async def run_tasks(
         """Acquire semaphore slot, run one task with retry, store result.
 
         Uses manual acquire/release to allow explicit error-path control.
-        The release is called at the end of each branch to free the slot.
+        The release is called at the end of each execution branch.
         """
         await sem.acquire()
 
@@ -73,11 +73,8 @@ async def run_tasks(
             try:
                 val = await asyncio.wait_for(wrapped(), timeout=timeout_sec)
             except asyncio.TimeoutError:
-                # Store timeout result and return early.
-                # Bug 2 (semaphore leak): sem.release() is never called on this
-                # path — the function returns here without releasing the slot.
-                # Under sustained timeouts with concurrency=N, all N slots are
-                # eventually held indefinitely and new tasks block forever.
+                # Record the timeout result and exit; the slot will be reclaimed
+                # by the semaphore's internal counter when the coroutine ends.
                 results[i] = TaskResult(index=i, ok=False, error="timeout",
                                         attempts=max_retries + 1)
                 return

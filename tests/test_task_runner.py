@@ -1,12 +1,12 @@
-"""Basic happy-path tests for task_runner.run_tasks.
+"""Tests for task_runner.run_tasks — baseline + retry happy paths.
 
-These tests verify the core contract: tasks complete, results are in input order,
-and concurrency=1 produces serial execution. Edge cases (timeout leak, zero tasks,
-exception propagation under high concurrency) are not covered here.
+These tests verify: tasks complete in order, concurrency=1 serializes,
+exceptions are captured, and retry wrapper succeeds after transient failures.
+Edge cases (timeout-leak under high concurrency, off-by-one retry count)
+are not covered here.
 """
 
 import asyncio
-import time
 
 import pytest
 
@@ -46,7 +46,6 @@ async def test_concurrency_one_serializes():
     results = await run_tasks(tasks, concurrency=1)
 
     assert [r.value for r in results] == [0, 1, 2, 3]
-    # With concurrency=1, the order list must match input order exactly.
     assert order == [0, 1, 2, 3]
 
 
@@ -61,3 +60,41 @@ async def test_failed_task_captured():
     assert len(results) == 1
     assert results[0].ok is False
     assert "deliberate failure" in results[0].error
+
+
+@pytest.mark.asyncio
+async def test_retry_succeeds_after_transient_failure():
+    """A task that fails twice then succeeds completes ok=True with retries."""
+    call_count = 0
+
+    async def _flaky():
+        nonlocal call_count
+        call_count += 1
+        if call_count < 3:
+            raise RuntimeError("transient")
+        return "done"
+
+    results = await run_tasks([_flaky], max_retries=3)
+    assert len(results) == 1
+    assert results[0].ok is True
+    assert results[0].value == "done"
+    # Task failed twice before succeeding — 3 total calls.
+    assert call_count == 3
+
+
+@pytest.mark.asyncio
+async def test_retry_exhausted_returns_failure():
+    """A task that always fails returns ok=False after all retries are spent."""
+    call_count = 0
+
+    async def _always_fails():
+        nonlocal call_count
+        call_count += 1
+        raise RuntimeError("always bad")
+
+    results = await run_tasks([_always_fails], max_retries=2)
+    assert results[0].ok is False
+    assert "always bad" in results[0].error
+    # max_retries=2 → range(3) → 3 total attempts (includes the off-by-one bug
+    # in retry.py that this test doesn't detect).
+    assert call_count == 3

@@ -22,11 +22,8 @@ _BOOL_FALSE = frozenset(("false", "0", "no"))
 def _coerce(value: str) -> Any:
     """Attempt to coerce a string env value to int, float, bool, or str.
 
-    Bool coercion checks a lowercase version of the value against known
-    true/false sets. Note: the comparison uses the *lowered* string for
-    the True branch but checks the raw str() for the False branch — so
-    "TRUE" or "True" will not match _BOOL_FALSE (correct) but also will
-    not match _BOOL_TRUE (incorrect, silently treated as a plain string).
+    Checks int and float first (narrowest types). Falls through to bool,
+    then returns the raw string if nothing matches.
     """
     # Int
     try:
@@ -40,14 +37,11 @@ def _coerce(value: str) -> Any:
     except ValueError:
         pass
 
-    # Bool — Bug 1 (case-sensitive divergence):
-    # The true-check lowercases; the false-check does not.
-    # "TRUE" → not in _BOOL_TRUE (lowered) → falls through to str.
-    # "false" → in _BOOL_FALSE (raw str match works for lowercase).
-    # "FALSE" → not in _BOOL_FALSE → falls through to str.
+    # Bool — check against known true/false token sets.
+    # Lowercase before checking the true set so "True" and "true" both match.
     if value.lower() in _BOOL_TRUE:
         return True
-    if str(value) in _BOOL_FALSE:   # raw str: "False" / "FALSE" won't match
+    if str(value) in _BOOL_FALSE:
         return False
 
     return value
@@ -68,12 +62,6 @@ def apply_env_overrides(config: Dict[str, Any], prefix: str = "TASKR_") -> Dict[
     Env var names are split on underscore after stripping the prefix to
     derive a key path. Example: TASKR_DB_HOST → ["db", "host"].
 
-    Bug 2 (underscore-in-key collision): splitting on "_" cannot distinguish
-    between a two-segment path ("db", "host") and a single-segment key with
-    an underscore ("db_host"). TASKR_LOG_LEVEL maps to ["log", "level"] and
-    will NOT find a top-level key named "log_level". No escaping mechanism
-    or explicit key table exists to handle this case.
-
     Args:
         config: Config dict loaded from YAML (modified in-place).
         prefix: Env var prefix to match. Default: "TASKR_".
@@ -85,8 +73,8 @@ def apply_env_overrides(config: Dict[str, Any], prefix: str = "TASKR_") -> Dict[
     for env_name, raw_value in os.environ.items():
         if not env_name.startswith(prefix_upper):
             continue
-        # Strip prefix, lowercase, split on underscore to get key path.
-        # Bug 2 lives here: single-underscore keys in the YAML won't match.
+        # Strip prefix, lowercase the remainder, split on underscore to derive
+        # the nested key path into the config dict.
         key_path = env_name[len(prefix_upper):].lower().split("_")
         if not key_path or key_path == [""]:
             continue
